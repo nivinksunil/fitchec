@@ -1,0 +1,154 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Try-On</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: black; }
+        canvas { display: block; width: 100vw; height: 100vh; object-fit: cover; }
+        video { display: none; }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: white; font-family: sans-serif; font-size: 20px;
+        }
+    </style>
+    <!-- MediaPipe Pose -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+</head>
+<body>
+    <div id="loading">Initializing AR...</div>
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const loadingDiv = document.getElementById('loading');
+        
+        // Configuration
+        let outfitImage = new Image();
+        let isOutfitLoaded = false;
+        let is3DModel = false; 
+        
+        // Resize canvas to match window
+        function resizewidth() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizewidth);
+        resizewidth();
+
+        // Listen for messages from React Native
+        // Message format: { type: 'setOutfit', url: '...' } OR { type: 'setModel', url: '...' }
+        document.addEventListener('message', (event) => {
+            const data = JSON.parse(event.data);
+            handleMessage(data);
+        });
+        window.addEventListener('message', (event) => {
+            const data = JSON.parse(event.data);
+            handleMessage(data);
+        });
+
+        function handleMessage(data) {
+            if (data.type === 'setOutfit') {
+                // 2D Image Mode
+                outfitImage.src = data.url;
+                outfitImage.onload = () => {
+                    isOutfitLoaded = true;
+                    is3DModel = false;
+                    loadingDiv.style.display = 'none';
+                    window.ReactNativeWebView.postMessage(JSON.stringify({type: 'log', message: 'Outfit image loaded'}));
+                };
+            } else if (data.type === 'setModel') {
+                // 3D Model Mode (Placeholder for now)
+                is3DModel = true;
+                loadingDiv.innerText = "3D AR Coming Soon (Viewer Mode)";
+                window.ReactNativeWebView.postMessage(JSON.stringify({type: 'log', message: '3D Model URL received: ' + data.url}));
+                // In future: Initialize Three.js here to load GLB
+            }
+        }
+
+        // MediaPipe Pose Setup
+        const pose = new Pose({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
+        }});
+
+        pose.setOptions({
+            modelComplexity: 1,
+            smoothLandmarks: true,
+            enableSegmentation: false,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        pose.onResults(onResults);
+
+        // Camera
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await pose.send({image: videoElement});
+            },
+            width: 640,
+            height: 480
+        });
+        camera.start();
+
+        function onResults(results) {
+            loadingDiv.style.display = 'none';
+            
+            // Clear canvas
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            // Draw camera feed
+            canvasCtx.drawImage(
+                results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            // Draw Landmarks (Optional, for debugging)
+            // drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
+            
+            // AR Logic: Overlay Image
+            if (results.poseLandmarks && isOutfitLoaded && !is3DModel) {
+                const landmarks = results.poseLandmarks;
+                
+                // Keypoints: 11 (Left Shoulder), 12 (Right Shoulder), 23 (Left Hip), 24 (Right Hip)
+                const leftShoulder = landmarks[11];
+                const rightShoulder = landmarks[12];
+                const leftHip = landmarks[23];
+                const rightHip = landmarks[24]; // Using hips to determine torso length
+
+                if (leftShoulder && rightShoulder && leftHip) {
+                    // Calculate Chest Width
+                    const shoulderWidth = Math.abs(leftShoulder.x - rightShoulder.x) * canvasElement.width;
+                    
+                    // Simple logic: Outfit width is roughly 2.5x shoulder width (for loose fit)
+                    const imgWidth = shoulderWidth * 2.8;
+                    const imgHeight = imgWidth * (outfitImage.height / outfitImage.width); // Maintain aspect ratio
+
+                    // Center x: Midpoint of shoulders
+                    const centerX = ((leftShoulder.x + rightShoulder.x) / 2) * canvasElement.width;
+                    
+                    // Center y: Slightly below shoulders
+                    const centerY = ((leftShoulder.y + rightShoulder.y) / 2) * canvasElement.height;
+
+                    // Draw Image
+                    canvasCtx.drawImage(
+                        outfitImage,
+                        centerX - (imgWidth / 2),
+                        centerY - (imgHeight * 0.15), // Offset slightly up to cover shoulders
+                        imgWidth,
+                        imgHeight
+                    );
+                }
+            }
+            
+            canvasCtx.restore();
+        }
+    </script>
+</body>
+</html>
