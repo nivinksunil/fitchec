@@ -1,4 +1,4 @@
-
+// Main Navigation Structure
 import { Ionicons } from '@expo/vector-icons';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -25,6 +25,7 @@ function WardrobeStackNavigator() {
             <WardrobeStack.Screen name="WardrobeList" component={WardrobeScreen} />
             <WardrobeStack.Screen name="AddItem" component={AddItemScreen} />
             <WardrobeStack.Screen name="ItemDetails" component={ItemDetailsScreen} />
+            <WardrobeStack.Screen name="TryOn" component={ARTryOnScreen} />
         </WardrobeStack.Navigator>
     );
 }
@@ -56,9 +57,9 @@ export default function MainNavigator() {
                     let iconName;
                     if (route.name === 'Home') iconName = focused ? 'home' : 'home-outline';
                     else if (route.name === 'Wardrobe') iconName = focused ? 'shirt' : 'shirt-outline';
+                    else if (route.name === 'AR') iconName = focused ? 'camera' : 'camera-outline';
                     else if (route.name === 'Trending') iconName = focused ? 'flame' : 'flame-outline';
                     else if (route.name === 'Generator') iconName = focused ? 'sparkles' : 'sparkles-outline';
-                    else if (route.name === 'TryOn') iconName = focused ? 'camera' : 'camera-outline';
                     else if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
                     return <Ionicons name={iconName} size={size} color={color} />;
                 },
@@ -67,12 +68,16 @@ export default function MainNavigator() {
             <Tab.Screen name="Home" component={HomeScreen} />
             <Tab.Screen name="Wardrobe" component={WardrobeStackNavigator} />
             <Tab.Screen
+                name="AR"
+                component={ARTryOnScreen}
+                options={{ tabBarLabel: 'Try-On' }}
+            />
+            <Tab.Screen
                 name="Generator"
                 component={StyleNavigator}
                 options={{ tabBarLabel: 'Stylist' }}
             />
             <Tab.Screen name="Trending" component={TrendingStackNavigator} />
-            <Tab.Screen name="TryOn" component={ARTryOnScreen} options={{ tabBarLabel: 'Try-On' }} />
             <Tab.Screen name="Profile" component={ProfileStackNavigator} />
         </Tab.Navigator>
     );

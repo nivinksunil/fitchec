@@ -70,9 +70,6 @@ export const saveWardrobeItem = async (userId, imageUrl, category, color, brand)
         await AsyncStorage.setItem(WARDROBE_STORAGE_KEY, JSON.stringify(items));
         console.log('Item saved locally:', newItem.id);
 
-        // Trigger background 3D generation (Fire and forget)
-        generateAndSave3DModel(newItem.id, imageUrl);
-
         return { id: newItem.id, imageUrl };
     } catch (error) {
         console.error("Error saving to local storage:", error);
@@ -84,9 +81,34 @@ export const saveWardrobeItem = async (userId, imageUrl, category, color, brand)
 export const generateAndSave3DModel = async (itemId, imageUrl) => {
     try {
         console.log(`[Auto-3D] Starting background generation for item ${itemId}...`);
-        const model3dUrl = await generate3DModel(imageUrl);
 
-        console.log(`[Auto-3D] Model generated: ${model3dUrl}. Updating storage...`);
+        // Fetch full item data so garment metadata (category, color, brand) is used in the prompt
+        const allItems = await getUserWardrobe();
+        const fullItem = allItems.find(i => i.id === itemId);
+
+        // Pass the full item object if found, otherwise fall back to imageUrl string
+        const item = fullItem || { imageUrl };
+
+        // Check if item already has a 3D model or a pending task
+        if (item.model3dUrl || item.meshyTaskId) {
+            console.log(`[Auto-3D] Item ${itemId} already has a 3D model or task (${item.meshyTaskId}). Skipping generation.`);
+            return;
+        }
+
+        const itemOrUrl = fullItem || imageUrl;
+        const { taskId, modelUrl } = await generate3DModel(itemOrUrl);
+
+        console.log(`[Auto-3D] Model generated. TaskId: ${taskId}. Updating storage...`);
+        await updateItemModel3dUrl(itemId, modelUrl, taskId);
+    } catch (error) {
+        console.error(`[Auto-3D] Failed to generate/save 3D model for item ${itemId}:`, error);
+    }
+};
+
+// Save a 3D model URL and Meshy taskId to an existing wardrobe item
+// The taskId is crucial — even if modelUrl expires, we can get a fresh one from Meshy (0 credits)
+export const updateItemModel3dUrl = async (itemId, model3dUrl, meshyTaskId = null) => {
+    try {
         const existingItemsJson = await AsyncStorage.getItem(WARDROBE_STORAGE_KEY);
         if (!existingItemsJson) return;
 
@@ -95,11 +117,14 @@ export const generateAndSave3DModel = async (itemId, imageUrl) => {
 
         if (itemIndex !== -1) {
             items[itemIndex].model3dUrl = model3dUrl;
+            if (meshyTaskId) {
+                items[itemIndex].meshyTaskId = meshyTaskId;
+            }
             await AsyncStorage.setItem(WARDROBE_STORAGE_KEY, JSON.stringify(items));
-            console.log(`[Auto-3D] Item ${itemId} updated with model3dUrl.`);
+            console.log(`[3D] Item ${itemId} updated with model3dUrl and taskId: ${meshyTaskId}`);
         }
     } catch (error) {
-        console.error(`[Auto-3D] Failed to generate/save 3D model for item ${itemId}:`, error);
+        console.error(`[3D] Failed to save model URL for item ${itemId}:`, error);
     }
 };
 
@@ -108,8 +133,11 @@ export const addItemToWardrobe = async (userId, imageUri, category, color, brand
         const downloadURL = await uploadImageToCloudinary(imageUri);
         const savedItem = await saveWardrobeItem(userId, downloadURL, category, color, brand);
 
-        // Trigger background 3D generation (Fire and forget)
-        generateAndSave3DModel(savedItem.id, downloadURL);
+        // Auto-generate 3D model in the background (fire-and-forget)
+        console.log('[Auto-3D] Kicking off background 3D generation...');
+        generateAndSave3DModel(savedItem.id, downloadURL).catch(err => {
+            console.warn('[Auto-3D] Background generation failed:', err.message);
+        });
 
         return savedItem;
     } catch (error) {
@@ -119,7 +147,7 @@ export const addItemToWardrobe = async (userId, imageUri, category, color, brand
 };
 
 // Alias for backward compatibility
-export const saveWardrobeItemToFirestore = saveWardrobeItem;
+
 
 // Alias for internal use matches what recommendationService expects
 export const getUserWardrobe = async () => {

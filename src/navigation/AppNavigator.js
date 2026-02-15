@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useEffect, useState } from 'react';
 import { auth } from '../config/firebase';
+import { getUserProfile } from '../services/authService';
 
 import WelcomeScreen from '../screens/auth/WelcomeScreen'; // Use Welcome Screen as Splash
 import AuthNavigator from './AuthNavigator';
@@ -10,8 +11,6 @@ import MainNavigator from './MainNavigator';
 
 const Stack = createNativeStackNavigator();
 
-import { doc, onSnapshot } from 'firebase/firestore';
-import { db } from '../config/firebase'; // Ensure db is imported
 import PersonalPreferencesScreen from '../screens/onboarding/PersonalPreferencesScreen';
 
 export default function AppNavigator() {
@@ -22,34 +21,31 @@ export default function AppNavigator() {
     const [showSplash, setShowSplash] = useState(true);
 
     useEffect(() => {
-        let unsubscribeProfile = () => { };
-
         // Ensure splash shows for at least 1000ms (1 second) for branding
         const splashTimer = setTimeout(() => {
             setShowSplash(false);
         }, 1000);
 
-        const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+        const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
             setUser(user);
             if (user) {
-                // If user is logged in, check their onboarding status
+                // If user is logged in, check their onboarding status from AsyncStorage
                 setCheckingOnboarding(true);
-                unsubscribeProfile = onSnapshot(doc(db, "users", user.uid), (doc) => {
-                    const userData = doc.data();
+                try {
+                    const profile = await getUserProfile(user.uid);
                     // Only force onboarding if it is EXPLICITLY false (set during new registration)
                     // Treat undefined/missing (legacy users) as true/completed
-                    if (userData && userData.onboardingCompleted === false) {
+                    if (profile && profile.onboardingCompleted === false) {
                         setOnboardingCompleted(false);
                     } else {
                         setOnboardingCompleted(true);
                     }
-                    setCheckingOnboarding(false);
-                    if (initializing) setInitializing(false);
-                }, (error) => {
+                } catch (error) {
                     console.error("Error fetching user profile:", error);
-                    setCheckingOnboarding(false);
-                    if (initializing) setInitializing(false);
-                });
+                    setOnboardingCompleted(true); // Default to completed on error
+                }
+                setCheckingOnboarding(false);
+                if (initializing) setInitializing(false);
             } else {
                 // No user
                 setOnboardingCompleted(false);
@@ -60,7 +56,6 @@ export default function AppNavigator() {
 
         return () => {
             unsubscribeAuth();
-            unsubscribeProfile();
             clearTimeout(splashTimer);
         };
     }, []);

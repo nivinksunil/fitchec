@@ -1,7 +1,8 @@
-import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, increment, limit, orderBy, query, updateDoc } from 'firebase/firestore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET, CLOUDINARY_DESTROY_URL, CLOUDINARY_UPLOAD_PRESET, CLOUDINARY_URL } from '../config/cloudinary';
-import { db } from '../config/firebase';
 import sha1 from '../utils/sha1';
+
+const POSTS_KEY = 'feed_posts';
 
 const uploadToCloudinary = async (imageUri) => {
     try {
@@ -63,6 +64,22 @@ const uploadToCloudinary = async (imageUri) => {
     }
 };
 
+// Get all posts from AsyncStorage
+const getAllPosts = async () => {
+    try {
+        const raw = await AsyncStorage.getItem(POSTS_KEY);
+        return raw ? JSON.parse(raw) : [];
+    } catch (error) {
+        console.error('Error reading posts:', error);
+        return [];
+    }
+};
+
+// Save all posts to AsyncStorage
+const savePosts = async (posts) => {
+    await AsyncStorage.setItem(POSTS_KEY, JSON.stringify(posts));
+};
+
 export const createPost = async (userId, userName, imageUri, caption, outfitItems = []) => {
     try {
         console.log("createPost: Starting...");
@@ -72,22 +89,27 @@ export const createPost = async (userId, userName, imageUri, caption, outfitItem
         const downloadURL = await uploadToCloudinary(imageUri);
         console.log("createPost: Image uploaded:", downloadURL);
 
-        // Create post document in Firestore
-        console.log("createPost: Adding to Firestore...");
-        const docRef = await addDoc(collection(db, "posts"), {
+        // Create post in AsyncStorage
+        const newPost = {
+            id: Date.now().toString(),
             userId,
             userName,
             imageUrl: downloadURL,
             caption,
-            outfitItems, // Array of wardrobe item IDs
+            outfitItems,
             likes: 0,
             likedBy: [],
             commentCount: 0,
-            createdAt: serverTimestamp(),
-        });
-        console.log("createPost: Firestore document created with ID:", docRef.id);
+            comments: [],
+            createdAt: new Date().toISOString(),
+        };
 
-        return { id: docRef.id, imageUrl: downloadURL };
+        const posts = await getAllPosts();
+        posts.unshift(newPost); // Add to beginning
+        await savePosts(posts);
+
+        console.log("createPost: Post saved with ID:", newPost.id);
+        return { id: newPost.id, imageUrl: downloadURL };
     } catch (error) {
         console.error("Error creating post: ", error);
         throw error;
@@ -96,18 +118,11 @@ export const createPost = async (userId, userName, imageUri, caption, outfitItem
 
 export const getFeedPosts = async (limitCount = 20) => {
     try {
-        const q = query(
-            collection(db, "posts"),
-            orderBy("createdAt", "desc"),
-            limit(limitCount)
-        );
-
-        const querySnapshot = await getDocs(q);
-        const posts = [];
-        querySnapshot.forEach((doc) => {
-            posts.push({ id: doc.id, ...doc.data() });
-        });
-        return posts;
+        const posts = await getAllPosts();
+        // Sort by createdAt desc and limit
+        return posts
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+            .slice(0, limitCount);
     } catch (error) {
         console.error("Error fetching feed posts: ", error);
         throw error;
@@ -116,29 +131,24 @@ export const getFeedPosts = async (limitCount = 20) => {
 
 export const toggleLike = async (postId, userId) => {
     try {
-        const postRef = doc(db, "posts", postId);
+        const posts = await getAllPosts();
+        const postIndex = posts.findIndex(p => p.id === postId);
+        if (postIndex === -1) throw new Error('Post not found');
 
-        // Get current post to check if user already liked
-        const postSnapshot = await getDoc(postRef);
-        const post = postSnapshot.data();
-
+        const post = posts[postIndex];
         const hasLiked = post.likedBy?.includes(userId);
 
         if (hasLiked) {
-            // Unlike
-            await updateDoc(postRef, {
-                likes: increment(-1),
-                likedBy: arrayRemove(userId)
-            });
-            return false;
+            post.likes = Math.max(0, (post.likes || 0) - 1);
+            post.likedBy = (post.likedBy || []).filter(id => id !== userId);
         } else {
-            // Like
-            await updateDoc(postRef, {
-                likes: increment(1),
-                likedBy: arrayUnion(userId)
-            });
-            return true;
+            post.likes = (post.likes || 0) + 1;
+            post.likedBy = [...(post.likedBy || []), userId];
         }
+
+        posts[postIndex] = post;
+        await savePosts(posts);
+        return !hasLiked;
     } catch (error) {
         console.error("Error toggling like: ", error);
         throw error;
@@ -147,21 +157,27 @@ export const toggleLike = async (postId, userId) => {
 
 export const addComment = async (postId, userId, userName, commentText) => {
     try {
-        const commentsRef = collection(db, "posts", postId, "comments");
-        const docRef = await addDoc(commentsRef, {
+        const posts = await getAllPosts();
+        const postIndex = posts.findIndex(p => p.id === postId);
+        if (postIndex === -1) throw new Error('Post not found');
+
+        const newComment = {
+            id: Date.now().toString(),
             userId,
             userName,
             text: commentText,
-            createdAt: new Date(),
-        });
+            createdAt: new Date().toISOString(),
+        };
 
-        // Increment comment count on post
-        const postRef = doc(db, "posts", postId);
-        await updateDoc(postRef, {
-            commentCount: increment(1)
-        });
+        const post = posts[postIndex];
+        post.comments = post.comments || [];
+        post.comments.unshift(newComment);
+        post.commentCount = (post.commentCount || 0) + 1;
 
-        return { id: docRef.id, userId, userName, text: commentText, createdAt: new Date() };
+        posts[postIndex] = post;
+        await savePosts(posts);
+
+        return newComment;
     } catch (error) {
         console.error("Error adding comment: ", error);
         throw error;
@@ -170,23 +186,15 @@ export const addComment = async (postId, userId, userName, commentText) => {
 
 export const getComments = async (postId) => {
     try {
-        const q = query(
-            collection(db, "posts", postId, "comments"),
-            orderBy("createdAt", "desc")
-        );
-
-        const querySnapshot = await getDocs(q);
-        const comments = [];
-        querySnapshot.forEach((doc) => {
-            comments.push({ id: doc.id, ...doc.data() });
-        });
-        return comments;
+        const posts = await getAllPosts();
+        const post = posts.find(p => p.id === postId);
+        if (!post) return [];
+        return (post.comments || []).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     } catch (error) {
         console.error("Error fetching comments: ", error);
         throw error;
     }
 };
-
 
 export const deletePost = async (postId, imageUrl, userId) => {
     try {
@@ -195,19 +203,12 @@ export const deletePost = async (postId, imageUrl, userId) => {
         // 1. Delete image from Cloudinary
         if (imageUrl && imageUrl.includes('cloudinary.com')) {
             try {
-                // Extract public_id using regex or split
-                // URL example: https://res.cloudinary.com/cloud_name/image/upload/v1234/folder/public_id.jpg
                 const regex = /\/v\d+\/(.+)\.\w+$/;
                 const match = imageUrl.match(regex);
 
                 if (match && match[1]) {
                     const publicId = match[1];
                     const timestamp = Math.floor(Date.now() / 1000).toString();
-
-                    // Generate Signature
-                    // Signature is SHA1("public_id=xxx&timestamp=xxx&api_secret=xxx") - params sorted alphabetically
-                    // Params: public_id, timestamp
-                    // Sorted: public_id, timestamp
 
                     const params = {
                         public_id: publicId,
@@ -238,10 +239,11 @@ export const deletePost = async (postId, imageUrl, userId) => {
             }
         }
 
-        // 2. Delete Firestore Document
-        const postRef = doc(db, "posts", postId);
-        await deleteDoc(postRef);
-        console.log('Firestore document deleted:', postId);
+        // 2. Delete from AsyncStorage
+        const posts = await getAllPosts();
+        const filtered = posts.filter(p => p.id !== postId);
+        await savePosts(filtered);
+        console.log('Post deleted from storage:', postId);
 
         return true;
     } catch (error) {

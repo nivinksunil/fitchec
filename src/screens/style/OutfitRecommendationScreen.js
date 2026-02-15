@@ -1,12 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, getDoc } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { auth, db } from '../../config/firebase';
+import { auth } from '../../config/firebase';
 import { COLORS } from '../../constants/theme';
 import { useWardrobe } from '../../context/WardrobeContext';
 import { generateOutfitRecommendation } from '../../services/aiService';
+import { getUserProfile } from '../../services/authService';
 
 export default function OutfitRecommendationScreen({ route, navigation }) {
     const { occasion, weather } = route.params;
@@ -26,15 +26,12 @@ export default function OutfitRecommendationScreen({ route, navigation }) {
             const user = auth.currentUser;
             if (user) {
                 try {
-                    const docRef = doc(db, 'users', user.uid);
-                    const docSnap = await getDoc(docRef);
-                    if (docSnap.exists()) {
-                        userProfile = docSnap.data();
+                    const profile = await getUserProfile(user.uid);
+                    if (profile) {
+                        userProfile = profile;
                     }
                 } catch (err) {
-                    if (!err.message.includes("offline")) {
-                        console.log('Error fetching user profile for outfit gen:', err);
-                    }
+                    console.log('Error fetching user profile for outfit gen:', err);
                     // Continue without profile if fetch fails
                 }
             }

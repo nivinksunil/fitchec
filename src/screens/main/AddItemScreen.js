@@ -9,7 +9,7 @@ import { auth } from '../../config/firebase';
 import { COLORS } from '../../constants/theme';
 import { useWardrobe } from '../../context/WardrobeContext';
 import { detectClothingCategory } from '../../services/aiService';
-import { saveWardrobeItemToFirestore, uploadImageToCloudinary } from '../../services/wardrobeService';
+import { generateAndSave3DModel, saveWardrobeItem, uploadImageToCloudinary } from '../../services/wardrobeService';
 
 export default function AddItemScreen({ navigation }) {
     const { addItemLocally } = useWardrobe();
@@ -126,20 +126,26 @@ export default function AddItemScreen({ navigation }) {
                     imageUrl = await uploadImageToCloudinary(image);
                 }
 
-                console.log('Saving to Firestore with URL:', imageUrl);
+                console.log('Saving item with URL:', imageUrl);
                 try {
-                    const newItem = await saveWardrobeItemToFirestore(user.uid, imageUrl, category, color, brand);
-                    console.log('Item saved to Firestore, adding locally...');
+                    const newItem = await saveWardrobeItem(user.uid, imageUrl, category, color, brand);
+                    console.log('Item saved, adding locally...');
 
                     // Add to local context immediately
                     addItemLocally({ ...newItem, category, color, brand, createdAt: new Date() });
                     console.log('Item added locally.');
 
+                    // Auto-generate 3D model in background (fire-and-forget)
+                    console.log('[Auto-3D] Starting background 3D generation...');
+                    generateAndSave3DModel(newItem.id, imageUrl).catch(err => {
+                        console.warn('[Auto-3D] Background 3D generation failed:', err.message);
+                    });
+
                     Alert.alert('Success', 'Item added to wardrobe!', [
                         { text: 'OK', onPress: () => navigation.goBack() }
                     ]);
                 } catch (fsError) {
-                    console.error("Firestore save failed:", fsError);
+                    console.error("Save failed:", fsError);
                     throw fsError;
                 }
             } else {

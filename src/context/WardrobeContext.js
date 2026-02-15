@@ -46,13 +46,21 @@ export const WardrobeProvider = ({ children }) => {
         setWardrobeItems(prev => prev.filter(item => item.id !== itemId));
     };
 
+    // Helper to update an item's fields locally without refetching
+    const updateItemLocally = (itemId, updates) => {
+        setWardrobeItems(prev => prev.map(item =>
+            item.id === itemId ? { ...item, ...updates } : item
+        ));
+    };
+
     return (
         <WardrobeContext.Provider value={{
             wardrobeItems,
             loading,
             fetchItems,
             addItemLocally,
-            removeItemLocally
+            removeItemLocally,
+            updateItemLocally
         }}>
             {children}
         </WardrobeContext.Provider>

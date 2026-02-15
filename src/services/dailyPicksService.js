@@ -1,20 +1,12 @@
-import { collection, getDocs, orderBy, query, where } from 'firebase/firestore';
-import { db } from '../config/firebase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const WARDROBE_KEY = 'wardrobe_items';
 
 export const getTodaysPick = async (userId) => {
     try {
-        // Get user's wardrobe items
-        const q = query(
-            collection(db, "wardrobe"),
-            where("userId", "==", userId),
-            orderBy("createdAt", "desc")
-        );
-
-        const querySnapshot = await getDocs(q);
-        const items = [];
-        querySnapshot.forEach((doc) => {
-            items.push({ id: doc.id, ...doc.data() });
-        });
+        // Get user's wardrobe items from AsyncStorage
+        const raw = await AsyncStorage.getItem(WARDROBE_KEY);
+        const items = raw ? JSON.parse(raw) : [];
 
         if (items.length === 0) {
             return null;

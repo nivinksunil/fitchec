@@ -4,6 +4,7 @@ import { AI_CONFIG } from '../config/ai';
 import { getBroadCategory } from '../utils/categoryMapper';
 
 // Lazy initialization to prevent startup crashes
+// Last Updated: 2026-02-13T23:40
 let model = null;
 
 const getModel = () => {
@@ -14,8 +15,7 @@ const getModel = () => {
         }
         const genAI = new GoogleGenerativeAI(AI_CONFIG.apiKey);
         model = genAI.getGenerativeModel({
-            model: AI_CONFIG.modelName,
-            usageMetadata: true
+            model: AI_CONFIG.modelName
         });
     }
     return model;
@@ -128,7 +128,7 @@ export const generateOutfitRecommendation = async (wardrobeItems, weather, occas
 export const detectClothingCategory = async (imageUri) => {
     try {
         const base64 = await FileSystem.readAsStringAsync(imageUri, {
-            encoding: 'base64',
+            encoding: FileSystem.EncodingType.Base64,
         });
 
         const prompt = `Analyze this clothing item image in detail.

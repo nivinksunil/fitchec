@@ -1,154 +1,284 @@
-
 <!DOCTYPE html>
 <html>
+
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>AR Try-On</title>
     <style>
-        body { margin: 0; overflow: hidden; background-color: black; }
-        canvas { display: block; width: 100vw; height: 100vh; object-fit: cover; }
-        video { display: none; }
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 2;
+        }
+
+        video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            z-index: 1;
+            transform: scaleX(-1);
+        }
+
         #loading {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            color: white; font-family: sans-serif; font-size: 20px;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            background: #0c0c14;
+            z-index: 100;
+            text-align: center;
+            padding: 20px;
+        }
+
+        #loading .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid rgba(255, 255, 255, 0.1);
+            border-top: 3px solid #e94560;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        #progress-bar {
+            width: 150px;
+            height: 2px;
+            background: rgba(255, 255, 255, 0.1);
+            margin-top: 15px;
+            border-radius: 1px;
+            overflow: hidden;
+        }
+
+        #progress-fill {
+            height: 100%;
+            width: 0%;
+            background: #e94560;
+            transition: width 0.2s;
+        }
+
+        #retry-btn {
+            margin-top: 20px;
+            padding: 10px 20px;
+            background: #e94560;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            display: none;
+        }
+
+        #mode-badge {
+            position: absolute;
+            top: 60px;
+            right: 20px;
+            background: #e94560;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 15px;
+            font-size: 11px;
+            font-weight: 700;
+            display: none;
+            z-index: 10;
+        }
+
+        .silhouette {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 220px;
+            height: 450px;
+            border: 2px dashed rgba(255, 255, 255, 0.3);
+            border-radius: 110px 110px 40px 40px;
+            pointer-events: none;
+            z-index: 5;
         }
     </style>
-    <!-- MediaPipe Pose -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
 </head>
+
 <body>
-    <div id="loading">Initializing AR...</div>
-    <video id="input_video" playsinline></video>
+    <video id="webcam" autoplay playsinline muted></video>
+    <div class="silhouette"></div>
+
+    <div id="loading">
+        <div class="spinner"></div>
+        <div id="loading-text">Finalizing AR view...</div>
+        <div id="progress-bar">
+            <div id="progress-fill"></div>
+        </div>
+        <button id="retry-btn" onclick="location.reload()">Reload Viewer</button>
+    </div>
+
+    <div id="mode-badge">AR ACTIVE</div>
     <canvas id="output_canvas"></canvas>
 
+    <!-- UI Logic FIRST - Handle messages immediately -->
     <script>
-        const videoElement = document.getElementById('input_video');
-        const canvasElement = document.getElementById('output_canvas');
-        const canvasCtx = canvasElement.getContext('2d');
-        const loadingDiv = document.getElementById('loading');
-        
-        // Configuration
-        let outfitImage = new Image();
-        let isOutfitLoaded = false;
-        let is3DModel = false; 
-        
-        // Resize canvas to match window
-        function resizewidth() {
-            canvasElement.width = window.innerWidth;
-            canvasElement.height = window.innerHeight;
-        }
-        window.addEventListener('resize', resizewidth);
-        resizewidth();
-
-        // Listen for messages from React Native
-        // Message format: { type: 'setOutfit', url: '...' } OR { type: 'setModel', url: '...' }
-        document.addEventListener('message', (event) => {
-            const data = JSON.parse(event.data);
-            handleMessage(data);
-        });
-        window.addEventListener('message', (event) => {
-            const data = JSON.parse(event.data);
-            handleMessage(data);
-        });
-
-        function handleMessage(data) {
-            if (data.type === 'setOutfit') {
-                // 2D Image Mode
-                outfitImage.src = data.url;
-                outfitImage.onload = () => {
-                    isOutfitLoaded = true;
-                    is3DModel = false;
-                    loadingDiv.style.display = 'none';
-                    window.ReactNativeWebView.postMessage(JSON.stringify({type: 'log', message: 'Outfit image loaded'}));
-                };
-            } else if (data.type === 'setModel') {
-                // 3D Model Mode (Placeholder for now)
-                is3DModel = true;
-                loadingDiv.innerText = "3D AR Coming Soon (Viewer Mode)";
-                window.ReactNativeWebView.postMessage(JSON.stringify({type: 'log', message: '3D Model URL received: ' + data.url}));
-                // In future: Initialize Three.js here to load GLB
-            }
-        }
-
-        // MediaPipe Pose Setup
-        const pose = new Pose({locateFile: (file) => {
-            return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
-        }});
-
-        pose.setOptions({
-            modelComplexity: 1,
-            smoothLandmarks: true,
-            enableSegmentation: false,
-            minDetectionConfidence: 0.5,
-            minTrackingConfidence: 0.5
-        });
-
-        pose.onResults(onResults);
-
-        // Camera
-        const camera = new Camera(videoElement, {
-            onFrame: async () => {
-                await pose.send({image: videoElement});
-            },
-            width: 640,
-            height: 480
-        });
-        camera.start();
-
-        function onResults(results) {
-            loadingDiv.style.display = 'none';
-            
-            // Clear canvas
-            canvasCtx.save();
-            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-            
-            // Draw camera feed
-            canvasCtx.drawImage(
-                results.image, 0, 0, canvasElement.width, canvasElement.height);
-
-            // Draw Landmarks (Optional, for debugging)
-            // drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
-            
-            // AR Logic: Overlay Image
-            if (results.poseLandmarks && isOutfitLoaded && !is3DModel) {
-                const landmarks = results.poseLandmarks;
-                
-                // Keypoints: 11 (Left Shoulder), 12 (Right Shoulder), 23 (Left Hip), 24 (Right Hip)
-                const leftShoulder = landmarks[11];
-                const rightShoulder = landmarks[12];
-                const leftHip = landmarks[23];
-                const rightHip = landmarks[24]; // Using hips to determine torso length
-
-                if (leftShoulder && rightShoulder && leftHip) {
-                    // Calculate Chest Width
-                    const shoulderWidth = Math.abs(leftShoulder.x - rightShoulder.x) * canvasElement.width;
-                    
-                    // Simple logic: Outfit width is roughly 2.5x shoulder width (for loose fit)
-                    const imgWidth = shoulderWidth * 2.8;
-                    const imgHeight = imgWidth * (outfitImage.height / outfitImage.width); // Maintain aspect ratio
-
-                    // Center x: Midpoint of shoulders
-                    const centerX = ((leftShoulder.x + rightShoulder.x) / 2) * canvasElement.width;
-                    
-                    // Center y: Slightly below shoulders
-                    const centerY = ((leftShoulder.y + rightShoulder.y) / 2) * canvasElement.height;
-
-                    // Draw Image
-                    canvasCtx.drawImage(
-                        outfitImage,
-                        centerX - (imgWidth / 2),
-                        centerY - (imgHeight * 0.15), // Offset slightly up to cover shoulders
-                        imgWidth,
-                        imgHeight
-                    );
+        window.pendingData = null;
+        window.isPreviewMode = false;
+        window.handleMessage = function (data) {
+            console.log("HTML received message:", data.type);
+            if (data.type === 'setModel' && data.url) {
+                window.isPreviewMode = !!data.previewMode;
+                if (window.isPreviewMode) {
+                    document.getElementById('webcam').style.display = 'none';
+                    document.querySelector('.silhouette').style.display = 'none';
+                    document.body.style.background = 'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)';
+                    document.getElementById('mode-badge').innerText = '3D PREVIEW';
+                }
+                if (window.initScene) {
+                    window.initScene(data.url);
+                } else {
+                    window.pendingData = data.url;
                 }
             }
-            
-            canvasCtx.restore();
+        };
+
+        function setupListeners() {
+            window.addEventListener('message', function (e) {
+                try {
+                    var d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+                    window.handleMessage(d);
+                } catch (err) { }
+            });
+            document.addEventListener('message', function (e) {
+                try {
+                    var d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+                    window.handleMessage(d);
+                } catch (err) { }
+            });
+
+            // Signal to RN that we are ready for data
+            var readyInterval = setInterval(function () {
+                if (window.ReactNativeWebView) {
+                    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
+                    clearInterval(readyInterval);
+                }
+            }, 100);
         }
+        setupListeners();
+    </script>
+
+    <!-- Load heavy scripts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+
+    <script>
+        (function () {
+            if (typeof THREE === 'undefined') {
+                document.getElementById('loading-text').innerText = 'Asset Load Error (Check Internet)';
+                document.getElementById('retry-btn').style.display = 'block';
+                return;
+            }
+
+            var scene, camera, renderer, controls, model;
+            var canvas = document.getElementById('output_canvas');
+            var video = document.getElementById('webcam');
+
+            window.initScene = async function (url) {
+                if (scene) {
+                    loadModel(url);
+                    return;
+                }
+
+                // Only start camera in AR mode, not preview mode
+                if (!window.isPreviewMode) {
+                    try {
+                        var stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+                        video.srcObject = stream;
+                    } catch (e) { }
+                }
+
+                scene = new THREE.Scene();
+                camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+                camera.position.set(0, 1.2, 3.5);
+                renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(window.devicePixelRatio);
+
+                scene.add(new THREE.AmbientLight(0xffffff, 2.5));
+                var sun = new THREE.DirectionalLight(0xffffff, 4);
+                sun.position.set(5, 10, 7);
+                scene.add(sun);
+
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.target.set(0, 1.1, 0);
+                controls.autoRotate = true;
+
+                function animate() {
+                    requestAnimationFrame(animate);
+                    controls.update();
+                    renderer.render(scene, camera);
+                }
+                animate();
+                loadModel(url);
+            };
+
+            function loadModel(url) {
+                var loader = new THREE.GLTFLoader();
+                loader.load(url, function (gltf) {
+                    if (model) scene.remove(model);
+                    model = gltf.scene;
+                    var box = new THREE.Box3().setFromObject(model);
+                    var size = box.getSize(new THREE.Vector3());
+                    var center = box.getCenter(new THREE.Vector3());
+                    var scale = 1.8 / (size.y || 1);
+                    model.scale.setScalar(scale);
+                    model.position.set(-center.x * scale, -center.y * scale + 1.2, -center.z * scale);
+                    scene.add(model);
+                    document.getElementById('loading').style.display = 'none';
+                    document.getElementById('mode-badge').style.display = 'block';
+                }, function (xhr) {
+                    if (xhr.total > 0) document.getElementById('progress-fill').style.width = (xhr.loaded / xhr.total * 100) + '%';
+                }, function (error) {
+                    console.error('GLTFLoader error:', error);
+                    document.getElementById('loading-text').innerText = 'Failed to load 3D model';
+                    document.getElementById('retry-btn').style.display = 'block';
+                    if (window.ReactNativeWebView) {
+                        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: 'Failed to load 3D model: ' + (error.message || 'Unknown error') }));
+                    }
+                });
+            }
+
+            // Check if data arrived before scripts finished
+            if (window.pendingData) {
+                window.initScene(window.pendingData);
+            }
+        })();
     </script>
 </body>
+
 </html>

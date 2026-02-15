@@ -1,11 +1,11 @@
 import { updateProfile } from 'firebase/auth';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Button from '../../components/Button';
 import Input from '../../components/Input';
-import { auth, db } from '../../config/firebase';
+import { auth } from '../../config/firebase';
 import { COLORS } from '../../constants/theme';
+import { getUserProfile, updateUserProfile } from '../../services/authService';
 
 const OPTIONS = {
     gender: ['Male', 'Female', 'Unisex'],
@@ -28,21 +28,15 @@ export default function EditProfileScreen({ navigation }) {
     useEffect(() => {
         const fetchProfile = async () => {
             try {
-                const docRef = doc(db, 'users', user.uid);
-                const docSnap = await getDoc(docRef);
-                if (docSnap.exists()) {
-                    const data = docSnap.data();
+                const data = await getUserProfile(user.uid);
+                if (data) {
                     if (data.gender) setGender(data.gender);
                     if (data.bodyShape) setBodyShape(data.bodyShape);
                     if (data.fitPreference) setFitPreference(data.fitPreference);
                     if (data.phoneNumber) setPhoneNumber(data.phoneNumber);
                 }
             } catch (error) {
-                if (error.message.includes("offline")) {
-                    console.log("Device is offline, skipping profile fetch.");
-                } else {
-                    console.error("Error fetching profile:", error);
-                }
+                console.error("Error fetching profile:", error);
             }
         };
         fetchProfile();
@@ -56,15 +50,13 @@ export default function EditProfileScreen({ navigation }) {
                 displayName: displayName,
             });
 
-            // Update Firestore Document
-            const userRef = doc(db, 'users', user.uid);
-            await updateDoc(userRef, {
+            // Update AsyncStorage profile
+            await updateUserProfile(user.uid, {
                 displayName: displayName,
                 phoneNumber: phoneNumber,
                 gender: gender,
                 bodyShape: bodyShape,
                 fitPreference: fitPreference,
-                updatedAt: new Date(),
             });
 
             Alert.alert('Success', 'Profile updated successfully', [

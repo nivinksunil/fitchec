@@ -1,6 +1,6 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-const API_KEY = 'AIzaSyCgkoIlR5ipEY3sdzMb8sBHLHPjcXoQmP8';
+const API_KEY = 'AIzaSyAM6gBz3xFEuJC6dDGlaXoZz7Y629VEJyI';
 const genAI = new GoogleGenerativeAI(API_KEY);
 
 async function testGenerate() {

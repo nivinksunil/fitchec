@@ -5,31 +5,64 @@ import Button from '../../components/Button';
 import { auth } from '../../config/firebase';
 import { COLORS } from '../../constants/theme';
 import { useWardrobe } from '../../context/WardrobeContext';
-import { generate3DModel } from '../../services/meshyService';
-import { deleteWardrobeItem } from '../../services/wardrobeService';
+import { generate3DModel, getModelUrl } from '../../services/meshyService';
+import { deleteWardrobeItem, updateItemModel3dUrl } from '../../services/wardrobeService';
 
 
 export default function ItemDetailsScreen({ route, navigation }) {
     const { item } = route.params;
-    const { removeItemLocally } = useWardrobe();
+    const { removeItemLocally, updateItemLocally } = useWardrobe();
 
     const [loading, setLoading] = useState(false);
 
     const handleGenerate3D = async () => {
-        if (item.model3dUrl) {
-            navigation.navigate('TryOn', { modelUrl: item.model3dUrl });
+        const existingModelUrl = await getModelUrl(item);
+        if (existingModelUrl) {
+            console.log('[3D] Using existing model URL:', existingModelUrl.substring(0, 100));
+            navigation.push('TryOn', { modelUrl: existingModelUrl });
             return;
         }
 
         setLoading(true);
-        Alert.alert("Meshy 3D", "Generating 3D model... This may take up to a minute.");
+        Alert.alert("Meshy 3D", "Generating 3D model... This may take 1-2 minutes.");
+
         try {
-            const modelUrl = await generate3DModel(item.imageUrl);
+            const { taskId, modelUrl } = await generate3DModel(item);
+            await updateItemModel3dUrl(item.id, modelUrl, taskId);
+            item.model3dUrl = modelUrl;
+            item.meshyTaskId = taskId;
+            if (updateItemLocally) {
+                updateItemLocally(item.id, { model3dUrl: modelUrl, meshyTaskId: taskId });
+            }
             setLoading(false);
-            navigation.navigate('TryOn', { modelUrl });
+            navigation.push('TryOn', { modelUrl });
         } catch (error) {
             setLoading(false);
             Alert.alert("Error", "Failed to generate 3D model: " + error.message);
+        }
+    };
+
+    const handlePreview3D = async () => {
+        const existingModelUrl = await getModelUrl(item);
+        if (existingModelUrl) {
+            navigation.push('TryOn', { modelUrl: existingModelUrl, previewMode: true });
+        } else {
+            setLoading(true);
+            Alert.alert("Meshy 3D", "Generating 3D model... This may take 1-2 minutes.");
+            try {
+                const { taskId, modelUrl } = await generate3DModel(item);
+                await updateItemModel3dUrl(item.id, modelUrl, taskId);
+                item.model3dUrl = modelUrl;
+                item.meshyTaskId = taskId;
+                if (updateItemLocally) {
+                    updateItemLocally(item.id, { model3dUrl: modelUrl, meshyTaskId: taskId });
+                }
+                setLoading(false);
+                navigation.push('TryOn', { modelUrl, previewMode: true });
+            } catch (error) {
+                setLoading(false);
+                Alert.alert("Error", "Failed to generate 3D model: " + error.message);
+            }
         }
     };
 
@@ -117,18 +150,32 @@ export default function ItemDetailsScreen({ route, navigation }) {
 
                     {/* Action Buttons */}
                     <View style={styles.actions}>
-                        <TouchableOpacity style={styles.primaryButton} onPress={handleAddToOutfit}>
-                            <Ionicons name="shirt-outline" size={20} color="#FFFFFF" />
-                            <Text style={styles.primaryButtonText}>Add to Outfit</Text>
+                        {/* 3D Ready indicator */}
+                        {item.model3dUrl && (
+                            <View style={styles.readyBadge}>
+                                <Ionicons name="cube" size={16} color="#2E7D32" />
+                                <Text style={styles.readyBadgeText}>3D Model Ready</Text>
+                            </View>
+                        )}
+
+                        <TouchableOpacity style={styles.primaryButton} onPress={handlePreview3D} disabled={loading}>
+                            <Ionicons name="cube-outline" size={20} color="#FFFFFF" />
+                            <Text style={styles.primaryButtonText}>
+                                {loading ? 'Generating 3D...' : 'Preview 3D Model'}
+                            </Text>
                         </TouchableOpacity>
 
                         <Button
-                            title={loading ? "Generating 3D..." : "View in 3D (AR)"}
+                            title={loading ? "Generating 3D..." : "View in AR"}
                             onPress={handleGenerate3D}
                             loading={loading}
-                            style={{ backgroundColor: COLORS.secondary, marginTop: 10 }}
-                        // If secondary is light, we might need dark text, but assuming secondary is visible
+                            style={{ backgroundColor: COLORS.secondary, marginTop: 0 }}
                         />
+
+                        <TouchableOpacity style={styles.outfitButton} onPress={handleAddToOutfit}>
+                            <Ionicons name="shirt-outline" size={20} color={COLORS.text} />
+                            <Text style={styles.outfitButtonText}>Add to Outfit</Text>
+                        </TouchableOpacity>
 
                         <TouchableOpacity style={styles.deleteButton} onPress={handleDelete}>
                             <Ionicons name="trash-outline" size={20} color={COLORS.error} />
@@ -215,5 +262,36 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
         color: COLORS.error,
+    },
+    readyBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#E8F5E9',
+        paddingVertical: 8,
+        paddingHorizontal: 16,
+        borderRadius: 20,
+        gap: 6,
+    },
+    readyBadgeText: {
+        color: '#2E7D32',
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    outfitButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: COLORS.surface,
+        paddingVertical: 16,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        gap: 10,
+    },
+    outfitButtonText: {
+        fontSize: 16,
+        fontWeight: '600',
+        color: COLORS.text,
     },
 });

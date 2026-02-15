@@ -1,9 +1,9 @@
-import { doc, updateDoc } from 'firebase/firestore';
 import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Button from '../../components/Button';
-import { auth, db } from '../../config/firebase';
+import { auth } from '../../config/firebase';
 import { COLORS } from '../../constants/theme';
+import { updateUserProfile } from '../../services/authService';
 
 const STYLES = ['Casual', 'Streetwear', 'Formal', 'Ethnic', 'Minimalist', 'Bohemian'];
 const BODY_TYPES = ['Slim', 'Athletic', 'Regular', 'Curvy', 'Plus Size'];
@@ -31,7 +31,7 @@ export default function OnboardingScreen({ navigation }) {
         try {
             const user = auth.currentUser;
             if (user) {
-                await updateDoc(doc(db, "users", user.uid), {
+                await updateUserProfile(user.uid, {
                     preferences: {
                         styles: selectedStyles,
                         bodyType: selectedBodyType

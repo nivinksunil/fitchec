@@ -1,9 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initializeApp } from 'firebase/app';
 import { getReactNativePersistence, initializeAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
 
-// TODO: Replace with your actual Firebase config
 const firebaseConfig = {
   apiKey: "AIzaSyDePoOkr2CdM2xCnPmmDHt_EPlMosWpoDc",
   authDomain: "fitcheck-7160a.firebaseapp.com",
@@ -20,8 +18,3 @@ const app = initializeApp(firebaseConfig);
 export const auth = initializeAuth(app, {
   persistence: getReactNativePersistence(AsyncStorage)
 });
-
-// Initialize Firestore with default settings
-export const db = getFirestore(app);
-
-

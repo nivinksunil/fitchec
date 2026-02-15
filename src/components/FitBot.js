@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRef, useState } from 'react';
 import { Animated, Dimensions, KeyboardAvoidingView, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { COLORS } from '../constants/theme';
+import { getFashionAdvice } from '../services/aiService';
 
 const { width, height } = Dimensions.get('window');
 
@@ -85,7 +86,6 @@ export default function FitBot() {
 
         try {
             // Get AI response
-            const { getFashionAdvice } = require('../services/aiService');
             const aiResponse = await getFashionAdvice(currentInput);
 
             // Remove typing indicator and add real response
