@@ -1,6 +1,6 @@
 
 import { Ionicons } from '@expo/vector-icons';
-import { Camera } from 'expo-camera';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -11,24 +11,27 @@ export default function ARTryOnScreen({ route, navigation }) {
     const { modelUrl, imageUrl, previewMode } = route.params || {};
     const [webviewLoaded, setWebviewLoaded] = useState(false);
     const [webviewError, setWebviewError] = useState(null);
-    const [hasPermission, setHasPermission] = useState(null);
+    const [permission, requestPermission] = useCameraPermissions();
     const [htmlSource, setHtmlSource] = useState(null);
     const [preparing, setPreparing] = useState(true);
+    const [facing, setFacing] = useState('back');
     const webviewRef = useRef(null);
 
     const rawModelUrl = modelUrl || imageUrl;
 
+    const toggleCamera = () => {
+        setFacing(current => (current === 'back' ? 'front' : 'back'));
+    };
+
     // Request camera permissions (only for AR mode)
     useEffect(() => {
         if (previewMode) {
-            setHasPermission(true);
             return;
         }
-        (async () => {
-            const { status } = await Camera.requestCameraPermissionsAsync();
-            setHasPermission(status === 'granted');
-        })();
-    }, [previewMode]);
+        if (!permission) {
+            requestPermission();
+        }
+    }, [previewMode, permission]);
 
     // Prepare everything: Write a relative viewer.html next to the model file
     // This avoids OOM errors from reading large GLB files into JS memory
@@ -73,11 +76,10 @@ export default function ARTryOnScreen({ route, navigation }) {
                 if (cancelled) return;
 
                 const isPreview = !!previewMode;
+                // For AR mode, we want TRANSPARENT background to show native camera
                 const bgStyle = isPreview
                     ? 'linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)'
-                    : '#000';
-                const webcamDisplay = isPreview ? 'none' : 'block';
-                const silhouetteDisplay = isPreview ? 'none' : 'block';
+                    : 'transparent';
                 const badgeText = isPreview ? '3D PREVIEW' : 'AR ACTIVE';
 
                 // Generate HTML that loads the model via relative path
@@ -91,19 +93,18 @@ export default function ARTryOnScreen({ route, navigation }) {
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { margin: 0; overflow: hidden; background: ${bgStyle}; font-family: -apple-system, sans-serif; }
         canvas { display: block; width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 2; }
-        video#webcam { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: 1; transform: scaleX(-1); display: ${webcamDisplay}; }
-        #loading { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; color: white; background: rgba(12,12,20,0.95); z-index: 100; }
+        /* Removed video element as we use native camera background */
+        #loading { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; color: white; background: rgba(12,12,20,0.8); z-index: 100; }
         .spinner { width: 40px; height: 40px; border: 3px solid rgba(255,255,255,0.1); border-top: 3px solid #e94560; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px; }
         @keyframes spin { to { transform: rotate(360deg); } }
         #loading-text { font-size: 14px; }
         #progress-bar { width: 150px; height: 2px; background: rgba(255,255,255,0.1); margin-top: 15px; border-radius: 1px; overflow: hidden; }
         #progress-fill { height: 100%; width: 0%; background: #e94560; transition: width 0.2s; }
         #mode-badge { position: absolute; top: 60px; right: 20px; background: #e94560; color: white; padding: 4px 12px; border-radius: 15px; font-size: 11px; font-weight: 700; z-index: 10; display: none; }
-        .silhouette { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 220px; height: 450px; border: 2px dashed rgba(255,255,255,0.3); border-radius: 110px 110px 40px 40px; pointer-events: none; z-index: 5; display: ${silhouetteDisplay}; }
+        .silhouette { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 220px; height: 450px; border: 2px dashed rgba(255,255,255,0.3); border-radius: 110px 110px 40px 40px; pointer-events: none; z-index: 5; display: ${isPreview ? 'none' : 'block'}; }
     </style>
 </head>
 <body>
-    <video id="webcam" autoplay playsinline muted></video>
     <div class="silhouette"></div>
     <div id="loading">
         <div class="spinner"></div>
@@ -143,8 +144,10 @@ export default function ARTryOnScreen({ route, navigation }) {
                 camera.position.set(0, 1.2, 3.5);
                 log('Camera created');
 
+                // Important: alpha: true for transparency
                 var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
                 renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setClearColor(0x000000, 0); // Transparent background
                 // Cap pixel ratio to 1.5 for performance on high-DPI devices
                 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
                 log('Renderer created');
@@ -269,20 +272,19 @@ export default function ARTryOnScreen({ route, navigation }) {
         }
     };
 
-    // ... render methods ... 
-
-    // Copy-paste the rest of the render methods from the file, 
-    // ensuring we use the standard asset for HTTP and file uri for local
     const webViewSource = htmlSource?.type === 'file'
         ? { uri: htmlSource.uri }
         : require('../../../assets/ar/tryon.html');
 
-    if (!previewMode && hasPermission === false) {
+    if (!previewMode && !permission?.granted) {
         return (
             <View style={styles.center}>
                 <Ionicons name="camera-reverse-outline" size={60} color={COLORS.error} />
-                <Text style={[styles.text, { marginTop: 16 }]}>Camera access denied</Text>
+                <Text style={[styles.text, { marginTop: 16 }]}>Camera access needed</Text>
                 <Text style={styles.subtext}>AR mode requires camera permission.</Text>
+                <TouchableOpacity onPress={requestPermission} style={[styles.goBackButton, { backgroundColor: COLORS.primary }]}>
+                    <Text style={styles.goBackText}>Grant Permission</Text>
+                </TouchableOpacity>
             </View>
         );
     }
@@ -334,9 +336,18 @@ export default function ARTryOnScreen({ route, navigation }) {
 
     return (
         <View style={styles.container}>
+            {/* Native Camera Background for AR Mode */}
+            {!previewMode && (
+                <CameraView
+                    style={StyleSheet.absoluteFill}
+                    facing={facing}
+                    onMountError={(e) => console.error("Camera mount error:", e)}
+                />
+            )}
+
             <WebView
                 ref={webviewRef}
-                style={styles.webview}
+                style={[styles.webview, !previewMode && { backgroundColor: 'transparent', opacity: 0.99 }]}
                 source={webViewSource}
                 originWhitelist={['*']}
                 allowsInlineMediaPlayback
@@ -367,6 +378,11 @@ export default function ARTryOnScreen({ route, navigation }) {
                 </TouchableOpacity>
                 {previewMode && (
                     <Text style={styles.previewLabel}>3D Preview</Text>
+                )}
+                {!previewMode && (
+                    <TouchableOpacity onPress={toggleCamera} style={styles.switchButton}>
+                        <Ionicons name="camera-reverse" size={30} color="white" />
+                    </TouchableOpacity>
                 )}
             </View>
             {previewMode && (
@@ -451,5 +467,10 @@ const styles = StyleSheet.create({
     previewHintText: {
         color: 'rgba(255,255,255,0.6)',
         fontSize: 13,
+    },
+    switchButton: {
+        backgroundColor: 'rgba(0,0,0,0.3)',
+        padding: 8,
+        borderRadius: 20,
     },
 });
